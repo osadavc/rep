@@ -5,17 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { ExercisePicker } from "@/components/exercise-picker";
 import { SessionView } from "@/components/session-view";
 import { SetTable } from "@/components/sets";
-import { ButtonLink, cx, Page, TextButton } from "@/components/ui";
-import {
-  restDoneAlert,
-  unlockAudio,
-  useNow,
-  useWakeLock,
-} from "@/lib/client/device";
+import { ButtonLink, Circuit, cx, Page, TextButton } from "@/components/ui";
+import { useNow, useWakeLock } from "@/lib/client/device";
 import { useDb } from "@/lib/client/store";
 import * as w from "@/lib/client/workout";
 import { clock, fmtDist, pace, plural, seconds, speed } from "@/lib/format";
 import {
+  blocks,
   type Db,
   defaultsFor,
   distanceUnit,
@@ -23,10 +19,6 @@ import {
   type SetEntry,
 } from "@/lib/model";
 import { previousSets } from "@/lib/stats";
-
-const REST_OPTIONS = [
-  0, 30, 45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300, 360, 420, 480, 600,
-];
 
 export default function WorkoutPage() {
   const db = useDb();
@@ -37,18 +29,8 @@ export default function WorkoutPage() {
   // The summary is shown right here rather than on another page, so finishing
   // works with no signal (another page might need to be fetched first).
   const [finished, setFinished] = useState<string | null>(null);
-  const alerted = useRef<number | null>(null);
   const scrollTo = useRef<number | null>(null);
   useWakeLock(Boolean(active));
-
-  const rest = active?.rest ?? null;
-  const restOver = rest ? now - rest.since >= rest.target * 1000 : false;
-  useEffect(() => {
-    if (rest && restOver && rest.target > 0 && alerted.current !== rest.since) {
-      alerted.current = rest.since;
-      restDoneAlert();
-    }
-  }, [rest, restOver]);
 
   // Back from the picker: return to where you were (or the bottom, after adding).
   useEffect(() => {
@@ -68,8 +50,7 @@ export default function WorkoutPage() {
       <ExercisePicker
         onClose={() => setPicking(false)}
         onPick={(id) => {
-          const d = defaultsFor(db, id);
-          w.addExercise(id, d.rest, d.sets);
+          w.addExercise(id, defaultsFor(db, id).sets);
           setPicking(false);
           scrollTo.current = Number.POSITIVE_INFINITY;
         }}
@@ -135,7 +116,7 @@ export default function WorkoutPage() {
   };
 
   return (
-    <div onClickCapture={unlockAudio}>
+    <div>
       <div className="pt-safe sticky top-0 z-20 border-b-[0.5px] border-separator bg-white">
         <div className="mx-auto grid h-12 max-w-xl grid-cols-[1fr_auto_1fr] items-center px-5">
           <button
@@ -169,21 +150,35 @@ export default function WorkoutPage() {
           {done} of {plural(total, "set")}
         </p>
 
-        {active.exercises.map((e, ei) => {
-          const meta = ex.get(e.exerciseId);
+        {blocks(active.exercises).map((block) => {
+          const cards = block.map((ei, k) => {
+            const e = active.exercises[ei];
+            const meta = ex.get(e.exerciseId);
+            return (
+              <ExerciseCard
+                key={`${e.exerciseId}-${ei}`}
+                className={block.length === 1 ? "mt-8" : k ? "mt-6" : "mt-2"}
+                index={ei}
+                count={active.exercises.length}
+                entry={e}
+                name={meta?.name ?? "Unknown exercise"}
+                kind={meta?.kind ?? "weight"}
+                db={db}
+                sessionId={active.id}
+                timer={active.timer?.ei === ei ? active.timer : null}
+                now={now}
+              />
+            );
+          });
+          if (block.length === 1) return cards;
           return (
-            <ExerciseCard
-              key={`${e.exerciseId}-${ei}`}
-              index={ei}
-              count={active.exercises.length}
-              entry={e}
-              name={meta?.name ?? "Unknown exercise"}
-              kind={meta?.kind ?? "weight"}
-              db={db}
-              sessionId={active.id}
-              timer={active.timer?.ei === ei ? active.timer : null}
-              now={now}
-            />
+            <Circuit
+              key={`circuit-${block[0]}`}
+              className="mt-8"
+              note={roundNote(block.map((ei) => active.exercises[ei]))}
+            >
+              {cards}
+            </Circuit>
           );
         })}
 
@@ -215,13 +210,23 @@ export default function WorkoutPage() {
         </div>
         <div className="h-32" />
       </Page>
-
-      {rest ? <RestBar rest={rest} now={now} over={restOver} /> : null}
     </div>
   );
 }
 
+/** Which round of a circuit you're on: the fewest sets done in any of its exercises. */
+function roundNote(exercises: SessionExercise[]) {
+  const live = exercises.filter((e) => !e.skipped);
+  if (!live.length) return undefined;
+  const rounds = Math.max(...live.map((e) => e.sets.length));
+  const done = Math.min(
+    ...live.map((e) => e.sets.filter((s) => s.done).length),
+  );
+  return done >= rounds ? "All rounds done" : `Round ${done + 1} of ${rounds}`;
+}
+
 function ExerciseCard({
+  className,
   index,
   count,
   entry,
@@ -232,6 +237,7 @@ function ExerciseCard({
   timer,
   now,
 }: {
+  className: string;
   index: number;
   count: number;
   entry: SessionExercise;
@@ -247,7 +253,12 @@ function ExerciseCard({
 
   if (entry.skipped) {
     return (
-      <section className="mt-8 flex items-center justify-between border-b-[0.5px] border-separator pb-3">
+      <section
+        className={cx(
+          className,
+          "flex items-center justify-between border-b-[0.5px] border-separator pb-3",
+        )}
+      >
         <div>
           <h2 className="text-[17px] font-semibold text-secondary line-through">
             {name}
@@ -267,17 +278,15 @@ function ExerciseCard({
     .join(" × ");
 
   return (
-    <section className="mt-8">
+    <section className={className}>
       <div className="flex items-start justify-between gap-3 border-b-[0.5px] border-separator pb-2">
         <div className="min-w-0">
           <h2 className="text-[19px] font-semibold leading-tight tracking-[-0.01em]">
             {name}
           </h2>
-          <p className="tnum mt-0.5 text-[13px] text-secondary">
-            {[target, entry.rest ? `rest ${seconds(entry.rest)}` : null]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
+          {target ? (
+            <p className="tnum mt-0.5 text-[13px] text-secondary">{target}</p>
+          ) : null}
         </div>
         <button
           type="button"
@@ -315,20 +324,6 @@ function ExerciseCard({
           >
             Move down
           </TextButton>
-          <label className="press flex items-center gap-1 py-1 text-[15px] font-medium">
-            Rest
-            <select
-              value={entry.rest}
-              onChange={(e) => w.setExerciseRest(index, Number(e.target.value))}
-              className="tnum underline"
-            >
-              {REST_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s ? seconds(s) : "off"}
-                </option>
-              ))}
-            </select>
-          </label>
           <TextButton
             onClick={() => {
               if (confirm(`Remove ${name} from this workout?`))
@@ -399,77 +394,6 @@ function ExerciseCard({
         ) : null}
       </div>
     </section>
-  );
-}
-
-function RestBar({
-  rest,
-  now,
-  over,
-}: {
-  rest: w.Rest;
-  now: number;
-  over: boolean;
-}) {
-  const elapsed = now - rest.since;
-  return (
-    <div
-      className={cx(
-        "hide-kb pb-safe fixed inset-x-0 bottom-0 z-30 border-t-[0.5px] transition-colors duration-200",
-        over ? "border-black bg-black text-white" : "border-separator bg-white",
-      )}
-    >
-      <div className="mx-auto flex h-[68px] max-w-xl items-center gap-2 px-5">
-        <div className="min-w-0 flex-1" aria-live="polite">
-          <div
-            className={cx(
-              "text-[13px]",
-              over ? "text-white/60" : "text-secondary",
-            )}
-          >
-            {over ? "Rest over" : "Resting"}
-          </div>
-          <div className="tnum text-[28px] font-semibold leading-none tracking-[-0.02em]">
-            {clock(elapsed)}
-            {rest.target ? (
-              <span
-                className={cx(
-                  "text-[17px] font-medium",
-                  over ? "text-white/50" : "text-secondary",
-                )}
-              >
-                {" "}
-                / {clock(rest.target * 1000)}
-              </span>
-            ) : null}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => w.adjustRest(-15)}
-          className="press tnum h-11 px-2.5 text-[15px] font-medium"
-        >
-          −15
-        </button>
-        <button
-          type="button"
-          onClick={() => w.adjustRest(15)}
-          className="press tnum h-11 px-2.5 text-[15px] font-medium"
-        >
-          +15
-        </button>
-        <button
-          type="button"
-          onClick={w.endRest}
-          className={cx(
-            "h-11 rounded-[12px] px-4 text-[15px] font-semibold active:scale-[0.97]",
-            over ? "bg-white text-black" : "bg-black text-white",
-          )}
-        >
-          Done
-        </button>
-      </div>
-    </div>
   );
 }
 

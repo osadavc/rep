@@ -4,15 +4,18 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { dispatch, useDb } from "@/lib/client/store";
 import * as w from "@/lib/client/workout";
-import { seconds } from "@/lib/format";
-import { defaultsFor, type Routine, type RoutineItem } from "@/lib/model";
+import {
+  blocks,
+  defaultsFor,
+  moveItem,
+  type Routine,
+  type RoutineItem,
+  removeItem,
+  setLinked,
+} from "@/lib/model";
 import { IconButton } from "./controls";
 import { ExercisePicker } from "./exercise-picker";
-import { Button, Empty, Header, Page, TextButton } from "./ui";
-
-const REST = [
-  0, 30, 45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 300, 360, 420, 480, 600,
-];
+import { Button, Circuit, Empty, Header, Page, TextButton } from "./ui";
 
 export function RoutineEditor({ id }: { id: string }) {
   const db = useDb();
@@ -127,110 +130,132 @@ export function RoutineEditor({ id }: { id: string }) {
         <Empty>Add the exercises this workout is made of.</Empty>
       ) : null}
 
-      {routine.items.map((it, i) => {
-        const meta = ex.get(it.exerciseId);
-        const timed = meta?.kind === "time" || meta?.kind === "cardio";
-        return (
-          <section key={`${it.exerciseId}-${i}`} className="mt-7">
-            <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-separator pb-1">
-              <h2 className="truncate text-[19px] font-semibold tracking-[-0.01em]">
-                {meta?.name ?? "Unknown exercise"}
-              </h2>
-              <div className="flex shrink-0">
-                <IconButton
-                  label="Move up"
-                  disabled={i === 0}
-                  onClick={() => {
-                    const items = routine.items.slice();
-                    [items[i - 1], items[i]] = [items[i], items[i - 1]];
-                    save({ items });
-                  }}
-                >
-                  ↑
-                </IconButton>
-                <IconButton
-                  label="Move down"
-                  disabled={i === routine.items.length - 1}
-                  onClick={() => {
-                    const items = routine.items.slice();
-                    [items[i + 1], items[i]] = [items[i], items[i + 1]];
-                    save({ items });
-                  }}
-                >
-                  ↓
-                </IconButton>
-                <IconButton
-                  label="Remove"
-                  onClick={() =>
-                    save({ items: routine.items.filter((_, k) => k !== i) })
-                  }
-                >
-                  ×
-                </IconButton>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-4 pt-3">
-              <div>
-                <div className="text-[13px] text-secondary">Sets</div>
-                <div className="mt-1 flex h-10 items-center justify-between rounded-[10px] bg-fill">
-                  <button
-                    type="button"
-                    aria-label="Fewer sets"
-                    disabled={it.sets <= 1}
-                    onClick={() => setItem(i, { sets: it.sets - 1 })}
-                    className="press h-10 w-9 text-[19px] disabled:opacity-25"
+      {blocks(routine.items).map((block) => {
+        const cards = block.map((i, k) => {
+          const it = routine.items[i];
+          const meta = ex.get(it.exerciseId);
+          const timed = meta?.kind === "time" || meta?.kind === "cardio";
+          const move = (dir: -1 | 1) => moveItem(routine.items, i, dir);
+          const moves = (dir: -1 | 1) =>
+            JSON.stringify(move(dir)) !== JSON.stringify(routine.items);
+          return (
+            <section
+              key={`${it.exerciseId}-${i}`}
+              className={block.length === 1 ? "mt-7" : k ? "mt-5" : "mt-2"}
+            >
+              <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-separator pb-1">
+                <h2 className="truncate text-[19px] font-semibold tracking-[-0.01em]">
+                  {meta?.name ?? "Unknown exercise"}
+                </h2>
+                <div className="flex shrink-0">
+                  <IconButton
+                    label="Move up"
+                    disabled={!moves(-1)}
+                    onClick={() => save({ items: move(-1) })}
                   >
-                    −
-                  </button>
-                  <span className="tnum text-[17px] font-medium">
-                    {it.sets}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="More sets"
-                    disabled={it.sets >= 20}
-                    onClick={() => setItem(i, { sets: it.sets + 1 })}
-                    className="press h-10 w-9 text-[19px] disabled:opacity-25"
+                    ↑
+                  </IconButton>
+                  <IconButton
+                    label="Move down"
+                    disabled={!moves(1)}
+                    onClick={() => save({ items: move(1) })}
                   >
-                    +
-                  </button>
+                    ↓
+                  </IconButton>
+                  <IconButton
+                    label="Remove"
+                    onClick={() =>
+                      save({ items: removeItem(routine.items, i) })
+                    }
+                  >
+                    ×
+                  </IconButton>
                 </div>
               </div>
-              {timed ? (
-                <div />
-              ) : (
-                <label className="block">
-                  <span className="block text-[13px] text-secondary">Reps</span>
-                  <input
-                    value={it.reps ?? ""}
-                    placeholder="8–12"
-                    maxLength={20}
-                    inputMode="text"
-                    autoComplete="off"
-                    onChange={(e) =>
-                      setItem(i, { reps: e.target.value || undefined })
-                    }
-                    className="tnum mt-1 h-10 w-full rounded-[10px] bg-fill text-center text-[17px] font-medium"
-                  />
-                </label>
-              )}
-              <label className="block">
-                <span className="block text-[13px] text-secondary">Rest</span>
-                <select
-                  value={it.rest}
-                  onChange={(e) => setItem(i, { rest: Number(e.target.value) })}
-                  className="tnum mt-1 h-10 w-full rounded-[10px] bg-fill text-center text-[17px] font-medium"
-                >
-                  {REST.map((s) => (
-                    <option key={s} value={s}>
-                      {s ? seconds(s) : "Off"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </section>
+
+              <div className="grid grid-cols-3 gap-4 pt-3">
+                <div>
+                  <div className="text-[13px] text-secondary">Sets</div>
+                  <div className="mt-1 flex h-10 items-center justify-between rounded-[10px] bg-fill">
+                    <button
+                      type="button"
+                      aria-label="Fewer sets"
+                      disabled={it.sets <= 1}
+                      onClick={() => setItem(i, { sets: it.sets - 1 })}
+                      className="press h-10 w-9 text-[19px] disabled:opacity-25"
+                    >
+                      −
+                    </button>
+                    <span className="tnum text-[17px] font-medium">
+                      {it.sets}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="More sets"
+                      disabled={it.sets >= 20}
+                      onClick={() => setItem(i, { sets: it.sets + 1 })}
+                      className="press h-10 w-9 text-[19px] disabled:opacity-25"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                {timed ? (
+                  <div />
+                ) : (
+                  <label className="block">
+                    <span className="block text-[13px] text-secondary">
+                      Reps
+                    </span>
+                    <input
+                      value={it.reps ?? ""}
+                      placeholder="8–12"
+                      maxLength={20}
+                      inputMode="text"
+                      autoComplete="off"
+                      onChange={(e) =>
+                        setItem(i, { reps: e.target.value || undefined })
+                      }
+                      className="tnum mt-1 h-10 w-full rounded-[10px] bg-fill text-center text-[17px] font-medium"
+                    />
+                  </label>
+                )}
+                {i < routine.items.length - 1 ? (
+                  <label className="block">
+                    <span className="block text-[13px] text-secondary">
+                      Then
+                    </span>
+                    <select
+                      value={it.withNext ? "next" : "rest"}
+                      onChange={(e) =>
+                        save({
+                          items: setLinked(
+                            routine.items,
+                            i,
+                            e.target.value === "next",
+                          ),
+                        })
+                      }
+                      className="mt-1 h-10 w-full rounded-[10px] bg-fill text-center text-[17px] font-medium"
+                    >
+                      <option value="rest">Rest</option>
+                      <option value="next">Next</option>
+                    </select>
+                  </label>
+                ) : null}
+              </div>
+            </section>
+          );
+        });
+        if (block.length === 1) return cards;
+        return (
+          <Circuit
+            key={`circuit-${block[0]}`}
+            className="mt-7"
+            note="One set of each, then rest"
+          >
+            {cards}
+          </Circuit>
         );
       })}
 

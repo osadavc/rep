@@ -21,11 +21,9 @@ import {
   useDb,
   useSync,
 } from "@/lib/client/store";
-import { day, fmtNum, hm, isoDay, plural, seconds } from "@/lib/format";
+import { day, fmtNum, hm, isoDay, plural } from "@/lib/format";
 import { type Db, distanceUnit, sleepGoal } from "@/lib/model";
 import { exerciseMap } from "@/lib/stats";
-
-const REST = [30, 45, 60, 75, 90, 105, 120, 150, 180, 240, 300];
 
 function download(name: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -50,7 +48,6 @@ function toCsv(db: Db) {
       "reps",
       "seconds",
       "distance_km",
-      "rest_seconds",
       "calories",
       "heart_rate",
     ],
@@ -67,7 +64,6 @@ function toCsv(db: Db) {
           set.reps?.toString() ?? "",
           set.seconds?.toString() ?? "",
           set.distance?.toString() ?? "",
-          set.rest?.toString() ?? "",
           set.calories?.toString() ?? "",
           set.heartRate?.toString() ?? "",
         ]);
@@ -185,28 +181,6 @@ export default function SettingsPage() {
             </option>
           ))}
         </select>
-      </Section>
-
-      <Section title="Default rest">
-        <select
-          value={db.settings.defaultRest}
-          onChange={(e) =>
-            dispatch({
-              t: "settings.put",
-              settings: { defaultRest: Number(e.target.value) },
-            })
-          }
-          className="tnum mt-3 h-11 rounded-[10px] bg-fill px-4 text-[17px] font-medium"
-        >
-          {REST.map((s) => (
-            <option key={s} value={s}>
-              {seconds(s)}
-            </option>
-          ))}
-        </select>
-        <p className="pt-2 text-[13px] text-secondary">
-          For exercises added during a workout.
-        </p>
       </Section>
 
       <Section title="Passkeys">

@@ -42,7 +42,8 @@ export const routineItemSchema = z.object({
   exerciseId: id,
   sets: z.number().int().min(1).max(20),
   reps: z.string().max(20).optional(),
-  rest: z.number().int().min(0).max(1800),
+  /** Done back to back with the next exercise, with no rest between: a circuit. */
+  withNext: z.boolean().optional(),
 });
 
 export const routineSchema = z.object({
@@ -60,16 +61,15 @@ export const setSchema = z.object({
   calories: z.number().int().min(0).max(20000).optional(),
   heartRate: z.number().int().min(0).max(250).optional(),
   done: z.boolean(),
-  doneAt: z.number().optional(),
-  rest: z.number().int().min(0).max(86400).optional(),
 });
 
 export const sessionExerciseSchema = z.object({
   exerciseId: id,
   sets: z.array(setSchema).max(50),
   skipped: z.boolean().optional(),
-  rest: z.number().int().min(0).max(1800),
   reps: z.string().max(20).optional(),
+  /** Done back to back with the next exercise, with no rest between: a circuit. */
+  withNext: z.boolean().optional(),
 });
 
 export const sessionSchema = z.object({
@@ -117,7 +117,6 @@ export const habitLogSchema = z.object({
 
 export const settingsSchema = z.object({
   unit: z.enum(["kg", "lb"]),
-  defaultRest: z.number().int().min(0).max(1800),
   distanceUnit: z.enum(["km", "mi"]).optional(),
   /** Minutes of sleep you aim for. */
   sleepGoal: z.number().int().min(60).max(960).optional(),
@@ -198,6 +197,8 @@ const SEED: [string, Kind, Muscle][] = [
   ["Skull Crusher", "weight", "triceps"],
   ["Close-Grip Bench Press", "weight", "triceps"],
   ["Wrist Curl", "weight", "forearms"],
+  ["Reverse Wrist Curl", "weight", "forearms"],
+  ["EZ-Bar Reverse Curl", "weight", "forearms"],
   ["Squat", "weight", "quads"],
   ["Front Squat", "weight", "quads"],
   ["Leg Press", "weight", "quads"],
@@ -257,7 +258,7 @@ export function emptyDb(): Db {
     sleeps: [],
     habits: [],
     habitLogs: [],
-    settings: { unit: "kg", defaultRest: 90 },
+    settings: { unit: "kg" },
     meta: {},
   };
 }
@@ -279,18 +280,90 @@ export function upgrade(db: Db): Db {
   };
 }
 
-/** Sensible starting sets, reps and rest when an exercise is added somewhere. */
+/** Sensible starting sets and reps when an exercise is added somewhere. */
 export function defaultsFor(db: Db, exerciseId: string) {
   const kind = db.exercises.find((e) => e.id === exerciseId)?.kind ?? "weight";
-  if (kind === "cardio") return { sets: 1, reps: undefined, rest: 0 };
-  return {
-    sets: 3,
-    reps: kind === "time" ? undefined : "8–12",
-    rest: db.settings.defaultRest,
-  };
+  if (kind === "cardio") return { sets: 1, reps: undefined };
+  return { sets: 3, reps: kind === "time" ? undefined : "8–12" };
 }
 
 export const distanceUnit = (db: Db) => db.settings.distanceUnit ?? "km";
 export const sleepGoal = (db: Db) => db.settings.sleepGoal ?? 480;
 
 export const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+
+type Linked = { withNext?: boolean };
+
+/** Drops links that lead nowhere (from the last exercise) and stray `false`s. */
+function tidy<T extends Linked>(list: T[]): T[] {
+  return list.map((it, k) => {
+    const { withNext, ...rest } = it;
+    return (
+      withNext && k < list.length - 1 ? { ...rest, withNext } : rest
+    ) as T;
+  });
+}
+
+/**
+ * Splits exercises into what you do one at a time: a single exercise, or a
+ * circuit of ones linked back to back. Each block is a list of indices.
+ */
+export function blocks(items: Linked[]): number[][] {
+  const out: number[][] = [];
+  items.forEach((_, i) => {
+    if (i > 0 && items[i - 1].withNext) out[out.length - 1].push(i);
+    else out.push([i]);
+  });
+  return out;
+}
+
+/** Links an exercise to the next one, or unlinks it. */
+export function setLinked<T extends Linked>(
+  items: T[],
+  i: number,
+  on: boolean,
+) {
+  return tidy(items.map((it, k) => (k === i ? { ...it, withNext: on } : it)));
+}
+
+/**
+ * Moves an exercise one step. Inside a circuit it swaps with its neighbour,
+ * at a circuit's edge it steps out of the circuit, and a single exercise
+ * hops over a whole circuit rather than landing inside it.
+ */
+export function moveItem<T extends Linked>(items: T[], i: number, dir: -1 | 1) {
+  const list = items.map((it) => ({ ...it }));
+  const all = blocks(list);
+  const b = all.findIndex((x) => x.includes(i));
+  const block = all[b];
+  if (block.length > 1) {
+    const j = block[block.indexOf(i) + dir];
+    if (j !== undefined) {
+      // The links stay put, so the circuit keeps its shape.
+      const [a, c] = [list[i].withNext, list[j].withNext];
+      [list[i], list[j]] = [list[j], list[i]];
+      list[i].withNext = a;
+      list[j].withNext = c;
+    } else if (dir === 1) {
+      list[i - 1].withNext = false;
+    } else {
+      list[i].withNext = false;
+    }
+    return tidy(list);
+  }
+  const next = all[b + dir];
+  if (!next) return items;
+  const [item] = list.splice(i, 1);
+  item.withNext = false;
+  // Indices after `i` shifted down by one when it was taken out.
+  list.splice(dir === 1 ? next[next.length - 1] : next[0], 0, item);
+  return tidy(list);
+}
+
+/** Removes an exercise; if it ended a circuit, the one before now does. */
+export function removeItem<T extends Linked>(items: T[], i: number) {
+  const list = items.map((it) => ({ ...it }));
+  if (!list[i].withNext && i > 0) list[i - 1].withNext = false;
+  list.splice(i, 1);
+  return tidy(list);
+}

@@ -33,8 +33,6 @@ export type Summary = {
   reps: number;
   exercises: number;
   skipped: number;
-  restTotal: number;
-  restCount: number;
   cardioSeconds: number;
   distance: number;
   calories: number;
@@ -51,8 +49,6 @@ export function summarize(
     reps: 0,
     exercises: 0,
     skipped: 0,
-    restTotal: 0,
-    restCount: 0,
     cardioSeconds: 0,
     distance: 0,
     calories: 0,
@@ -74,10 +70,6 @@ export function summarize(
       if (cardio) {
         out.cardioSeconds += s.seconds ?? 0;
         out.distance += s.distance ?? 0;
-      }
-      if (s.rest !== undefined) {
-        out.restTotal += s.rest;
-        out.restCount++;
       }
     }
   }
@@ -388,8 +380,6 @@ export function overview(sessions: Session[], db: Db) {
     volume: 0,
     sets: 0,
     reps: 0,
-    restTotal: 0,
-    restCount: 0,
     exercises: 0,
     skipped: 0,
   };
@@ -403,8 +393,6 @@ export function overview(sessions: Session[], db: Db) {
     total.volume += sum.volume;
     total.sets += sum.sets;
     total.reps += sum.reps;
-    total.restTotal += sum.restTotal;
-    total.restCount += sum.restCount;
     total.exercises += sum.exercises + sum.skipped;
     total.skipped += sum.skipped;
 
@@ -485,7 +473,6 @@ export type HistoryEntry = {
   calories: number;
   /** Average of the sets that have a heart rate. */
   heartRate: number;
-  restAvg: number;
 };
 
 /** Per-session history of one exercise, oldest first. */
@@ -511,12 +498,9 @@ export function exerciseHistory(db: Db, exerciseId: string) {
       distance: 0,
       calories: 0,
       heartRate: 0,
-      restAvg: 0,
     };
     let hrSum = 0;
     let hrN = 0;
-    let restSum = 0;
-    let restN = 0;
     for (const s of sets) {
       const v =
         kind === "weight"
@@ -541,13 +525,8 @@ export function exerciseHistory(db: Db, exerciseId: string) {
         hrSum += s.heartRate;
         hrN++;
       }
-      if (s.rest !== undefined) {
-        restSum += s.rest;
-        restN++;
-      }
     }
     entry.heartRate = hrN ? hrSum / hrN : 0;
-    entry.restAvg = restN ? restSum / restN : 0;
     out.push(entry);
   }
   return out;

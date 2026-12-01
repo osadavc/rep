@@ -6,6 +6,8 @@ import { isoDay } from "@/lib/format";
 import {
   type Db,
   distanceUnit,
+  moveItem,
+  removeItem,
   type Session,
   type SessionExercise,
   type SetEntry,
@@ -64,11 +66,7 @@ export function SessionEditor({
         onPick={(exerciseId) => {
           setExercises((list) => [
             ...list,
-            {
-              exerciseId,
-              rest: db.settings.defaultRest,
-              sets: [{ done: true }],
-            },
+            { exerciseId, sets: [{ done: true }] },
           ]);
           setPicking(false);
         }}
@@ -158,20 +156,12 @@ export function SessionEditor({
                 <TextButton
                   disabled={ei === 0}
                   aria-label="Move up"
-                  onClick={() =>
-                    setExercises((list) => {
-                      const next = list.slice();
-                      [next[ei - 1], next[ei]] = [next[ei], next[ei - 1]];
-                      return next;
-                    })
-                  }
+                  onClick={() => setExercises((list) => moveItem(list, ei, -1))}
                 >
                   ↑
                 </TextButton>
                 <TextButton
-                  onClick={() =>
-                    setExercises((list) => list.filter((_, i) => i !== ei))
-                  }
+                  onClick={() => setExercises((list) => removeItem(list, ei))}
                 >
                   Remove
                 </TextButton>
@@ -206,15 +196,7 @@ export function SessionEditor({
                 editExercise(ei, (x) => ({
                   ...x,
                   skipped: false,
-                  sets: [
-                    ...x.sets,
-                    {
-                      ...(x.sets.at(-1) ?? {}),
-                      done: true,
-                      rest: undefined,
-                      doneAt: undefined,
-                    },
-                  ],
+                  sets: [...x.sets, { ...(x.sets.at(-1) ?? {}), done: true }],
                 }))
               }
             >

@@ -78,13 +78,6 @@ export function ExerciseStats({ id }: { id: string }) {
   const firstAt = at(history[0]);
   const totalSets = sum(history, (h) => h.sets.length);
   const totalReps = sum(history, (h) => h.reps);
-  const rest = series((h) => h.restAvg);
-  const restChart: Chart = {
-    title: "Rest between sets",
-    points: rest,
-    format: secs,
-    note: "Average per workout",
-  };
 
   let charts: Chart[] = [];
   if (kind === "weight") {
@@ -107,7 +100,6 @@ export function ExerciseStats({ id }: { id: string }) {
         points: series((h) => h.reps),
         format: (v) => fmtNum(v, 0),
       },
-      restChart,
     ];
   } else if (kind === "reps") {
     charts = [
@@ -121,7 +113,6 @@ export function ExerciseStats({ id }: { id: string }) {
         points: series((h) => h.reps),
         format: (v) => fmtNum(v, 0),
       },
-      restChart,
     ];
   } else if (kind === "time") {
     charts = [
@@ -131,7 +122,6 @@ export function ExerciseStats({ id }: { id: string }) {
         points: series((h) => h.seconds),
         format: secs,
       },
-      restChart,
     ];
   } else {
     const paced = history.filter((h) => h.distance >= 0.4 && h.seconds > 0);

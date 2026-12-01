@@ -19,7 +19,13 @@ import {
   toDist,
   toUnit,
 } from "@/lib/format";
-import { type Db, distanceUnit, newId, type Session } from "@/lib/model";
+import {
+  blocks,
+  type Db,
+  distanceUnit,
+  newId,
+  type Session,
+} from "@/lib/model";
 import {
   e1rm,
   exerciseMap,
@@ -30,7 +36,16 @@ import {
 } from "@/lib/stats";
 import { SessionEditor } from "./session-editor";
 import { describeSet } from "./sets";
-import { Empty, Header, Page, Section, Stat, StatGrid, TextButton } from "./ui";
+import {
+  Circuit,
+  Empty,
+  Header,
+  Page,
+  Section,
+  Stat,
+  StatGrid,
+  TextButton,
+} from "./ui";
 
 export function SessionView({ id }: { id: string }) {
   const db = useDb();
@@ -85,6 +100,49 @@ export function SessionView({ id }: { id: string }) {
   const justFinished =
     Date.now() - s.endedAt < 5 * 60_000 && isoDay(s.endedAt) === isoDay();
 
+  const exerciseRow = (i: number) => {
+    const e = s.exercises[i];
+    const meta = ex.get(e.exerciseId);
+    const kind = meta?.kind ?? "weight";
+    const best =
+      kind === "weight"
+        ? Math.max(0, ...e.sets.map((x) => e1rm(x.weight ?? 0, x.reps ?? 0)))
+        : 0;
+    return (
+      <div key={i} className="border-b-[0.5px] border-separator py-3">
+        <div className="flex items-baseline justify-between gap-3">
+          <Link
+            href={`/stats/${e.exerciseId}`}
+            className={
+              e.skipped
+                ? "press text-secondary line-through"
+                : "press font-medium"
+            }
+          >
+            {meta?.name ?? "Unknown exercise"}
+          </Link>
+          {e.skipped ? (
+            <span className="text-[13px] text-secondary">Skipped</span>
+          ) : best ? (
+            <span className="tnum text-[13px] text-secondary">
+              e1RM {fmtNum(toUnit(best, unit), 1)} {unit}
+            </span>
+          ) : null}
+        </div>
+        {e.sets.map((set, si) => (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: sets are positional
+            key={si}
+            className="tnum mt-1 grid grid-cols-[22px_1fr] text-[15px]"
+          >
+            <span className="text-secondary">{si + 1}</span>
+            <span>{describeSet(set, kind, unit, dist)}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <Page>
       <Header
@@ -122,12 +180,6 @@ export function SessionView({ id }: { id: string }) {
           ) : null}
           <Stat label="Sets" value={sum.sets} />
           {sum.reps ? <Stat label="Reps" value={sum.reps} /> : null}
-          {sum.restCount ? (
-            <Stat
-              label="Avg rest"
-              value={seconds(Math.round(sum.restTotal / sum.restCount))}
-            />
-          ) : null}
           <Stat
             label="Exercises"
             value={sum.exercises}
@@ -145,52 +197,20 @@ export function SessionView({ id }: { id: string }) {
       ) : null}
 
       <Section title="Exercises">
-        {s.exercises.map((e, i) => {
-          const meta = ex.get(e.exerciseId);
-          const kind = meta?.kind ?? "weight";
-          const best =
-            kind === "weight"
-              ? Math.max(
-                  0,
-                  ...e.sets.map((x) => e1rm(x.weight ?? 0, x.reps ?? 0)),
-                )
-              : 0;
+        {blocks(s.exercises).map((block) => {
+          const rows = block.map((i) => exerciseRow(i));
+          if (block.length === 1) return rows;
+          const rounds = Math.max(
+            ...block.map((i) => s.exercises[i].sets.length),
+          );
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: exercises may repeat
-            <div key={i} className="border-b-[0.5px] border-separator py-3">
-              <div className="flex items-baseline justify-between gap-3">
-                <Link
-                  href={`/stats/${e.exerciseId}`}
-                  className={
-                    e.skipped
-                      ? "press text-secondary line-through"
-                      : "press font-medium"
-                  }
-                >
-                  {meta?.name ?? "Unknown exercise"}
-                </Link>
-                {e.skipped ? (
-                  <span className="text-[13px] text-secondary">Skipped</span>
-                ) : best ? (
-                  <span className="tnum text-[13px] text-secondary">
-                    e1RM {fmtNum(toUnit(best, unit), 1)} {unit}
-                  </span>
-                ) : null}
-              </div>
-              {e.sets.map((set, si) => (
-                <div
-                  // biome-ignore lint/suspicious/noArrayIndexKey: sets are positional
-                  key={si}
-                  className="tnum mt-1 grid grid-cols-[22px_1fr_auto] text-[15px]"
-                >
-                  <span className="text-secondary">{si + 1}</span>
-                  <span>{describeSet(set, kind, unit, dist)}</span>
-                  <span className="text-secondary">
-                    {set.rest !== undefined ? `rest ${seconds(set.rest)}` : ""}
-                  </span>
-                </div>
-              ))}
-            </div>
+            <Circuit
+              key={`circuit-${block[0]}`}
+              className="mt-3"
+              note={plural(rounds, "round")}
+            >
+              {rows}
+            </Circuit>
           );
         })}
       </Section>

@@ -30,7 +30,6 @@ import {
   fmtMass,
   fmtNum,
   plural,
-  seconds,
   shortDay,
   toUnit,
 } from "@/lib/format";
@@ -208,13 +207,6 @@ export default function StatsPage() {
               sub={`${fmtNum(t.sets / t.workouts, 0)} each`}
             />
             <Stat label="Reps" value={fmtNum(t.reps, 0)} />
-            {t.restCount ? (
-              <Stat
-                label="Avg rest"
-                value={seconds(Math.round(t.restTotal / t.restCount))}
-                sub="between sets"
-              />
-            ) : null}
             {t.cardioSeconds ? (
               <Stat
                 label="Cardio"
@@ -357,24 +349,6 @@ export default function StatsPage() {
               format={(v) => duration(v * 60_000)}
               formatT={shortDay}
               summary={`Average ${duration(t.duration / Math.max(1, t.workouts))}`}
-            />
-          </div>
-        </Section>
-      ) : null}
-
-      {perSession.filter((x) => x.sum.restCount).length > 1 ? (
-        <Section title="Rest between sets">
-          <div className="pt-3">
-            <LineChart
-              line={perSession
-                .filter((x) => x.sum.restCount)
-                .map(({ session, sum }) => ({
-                  t: session.startedAt,
-                  v: sum.restTotal / sum.restCount,
-                }))}
-              format={(v) => seconds(Math.round(v))}
-              formatT={shortDay}
-              summary={`Average ${seconds(Math.round(t.restTotal / Math.max(1, t.restCount)))} per workout`}
             />
           </div>
         </Section>

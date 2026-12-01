@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from "react";
 import {
   type Db,
+  moveItem,
   newId,
   type Routine,
+  removeItem,
   type Session,
   type SessionExercise,
   type SetEntry,
@@ -15,13 +17,6 @@ import { dispatch } from "./store";
 
 const KEY = "rep:active";
 
-export type Rest = {
-  ei: number;
-  si: number;
-  since: number;
-  target: number;
-};
-
 export type Active = {
   id: string;
   routineId?: string;
@@ -29,7 +24,6 @@ export type Active = {
   startedAt: number;
   exercises: SessionExercise[];
   rotationIndex?: number;
-  rest: Rest | null;
   /** A running stopwatch for a timed set (cardio, planks). */
   timer?: { ei: number; si: number; since: number } | null;
 };
@@ -102,8 +96,7 @@ export function startSingle(db: Db, exerciseId: string) {
     id: newId(),
     name: exercise?.name ?? "Workout",
     startedAt: Date.now(),
-    rest: null,
-    exercises: [{ exerciseId, rest: 0, sets: [{ done: false }] }],
+    exercises: [{ exerciseId, sets: [{ done: false }] }],
   });
 }
 
@@ -114,11 +107,10 @@ export function start(db: Db, routine?: Routine) {
     name: routine?.name ?? "Workout",
     startedAt: Date.now(),
     rotationIndex: rotationIndex(db, routine?.id),
-    rest: null,
     exercises: (routine?.items ?? []).map((item) => ({
       exerciseId: item.exerciseId,
-      rest: item.rest,
       reps: item.reps,
+      withNext: item.withNext,
       sets: Array.from({ length: item.sets }, () => ({ done: false })),
     })),
   });
@@ -142,69 +134,27 @@ export function editSet(ei: number, si: number, patch: Partial<SetEntry>) {
   );
 }
 
-/** Records how long the last rest actually was. */
-function closeRest(a: Active, now: number): Active {
-  const { rest } = a;
-  if (!rest) return a;
-  const seconds = Math.round((now - rest.since) / 1000);
-  return {
-    ...mapExercise(a, rest.ei, (e) => ({
-      ...e,
-      sets: e.sets.map((s, i) =>
-        i === rest.si && s.done ? { ...s, rest: seconds } : s,
-      ),
-    })),
-    rest: null,
-  };
-}
-
-export function completeSet(ei: number, si: number, values: Partial<SetEntry>) {
-  const now = Date.now();
-  update((a) => {
-    const closed = closeRest(a, now);
-    const next = mapExercise(closed, ei, (e) => ({
+export const completeSet = (
+  ei: number,
+  si: number,
+  values: Partial<SetEntry>,
+) =>
+  update((a) =>
+    mapExercise(a, ei, (e) => ({
       ...e,
       skipped: false,
       sets: e.sets.map((s, i) =>
-        i === si
-          ? { ...s, ...values, done: true, doneAt: now, rest: undefined }
-          : s,
+        i === si ? { ...s, ...values, done: true } : s,
       ),
-    }));
-    // Rest set to "off" (e.g. cardio) means no rest timer.
-    const target = next.exercises[ei].rest;
-    return {
-      ...next,
-      rest: target > 0 ? { ei, si, since: now, target } : null,
-    };
-  });
-}
+    })),
+  );
 
-export function uncompleteSet(ei: number, si: number) {
-  update((a) => {
-    const next = mapExercise(a, ei, (e) => ({
-      ...e,
-      sets: e.sets.map((s, i) =>
-        i === si
-          ? { ...s, done: false, doneAt: undefined, rest: undefined }
-          : s,
-      ),
-    }));
-    const restHere = a.rest?.ei === ei && a.rest.si === si;
-    return restHere ? { ...next, rest: null } : next;
-  });
-}
-
-export const endRest = () => update((a) => closeRest(a, Date.now()));
-
-export const adjustRest = (delta: number) =>
+export const uncompleteSet = (ei: number, si: number) =>
   update((a) =>
-    a.rest
-      ? {
-          ...a,
-          rest: { ...a.rest, target: Math.max(0, a.rest.target + delta) },
-        }
-      : a,
+    mapExercise(a, ei, (e) => ({
+      ...e,
+      sets: e.sets.map((s, i) => (i === si ? { ...s, done: false } : s)),
+    })),
   );
 
 export const addSet = (ei: number) =>
@@ -218,29 +168,24 @@ export const addSet = (ei: number) =>
 
 export function removeSet(ei: number, si: number) {
   stopTimer();
-  update((a) => {
-    const next = mapExercise(a, ei, (e) => ({
+  update((a) =>
+    mapExercise(a, ei, (e) => ({
       ...e,
       sets: e.sets.filter((_, i) => i !== si),
-    }));
-    return a.rest?.ei === ei ? { ...next, rest: null } : next;
-  });
+    })),
+  );
 }
 
 export const setSkipped = (ei: number, skipped: boolean) =>
   update((a) => mapExercise(a, ei, (e) => ({ ...e, skipped })));
 
-export const setExerciseRest = (ei: number, rest: number) =>
-  update((a) => mapExercise(a, ei, (e) => ({ ...e, rest })));
-
-export function addExercise(exerciseId: string, rest: number, sets = 3) {
+export function addExercise(exerciseId: string, sets = 3) {
   update((a) => ({
     ...a,
     exercises: [
       ...a.exercises,
       {
         exerciseId,
-        rest,
         sets: Array.from({ length: sets }, () => ({ done: false })),
       },
     ],
@@ -249,28 +194,12 @@ export function addExercise(exerciseId: string, rest: number, sets = 3) {
 
 export function removeExercise(ei: number) {
   stopTimer();
-  update((a) => ({
-    ...a,
-    exercises: a.exercises.filter((_, i) => i !== ei),
-    rest:
-      a.rest && a.rest.ei !== ei
-        ? { ...a.rest, ei: a.rest.ei - (a.rest.ei > ei ? 1 : 0) }
-        : null,
-  }));
+  update((a) => ({ ...a, exercises: removeItem(a.exercises, ei) }));
 }
 
 export function moveExercise(ei: number, dir: -1 | 1) {
   stopTimer();
-  update((a) => {
-    const to = ei + dir;
-    if (to < 0 || to >= a.exercises.length) return a;
-    const exercises = a.exercises.slice();
-    [exercises[ei], exercises[to]] = [exercises[to], exercises[ei]];
-    let rest = a.rest;
-    if (rest?.ei === ei) rest = { ...rest, ei: to };
-    else if (rest?.ei === to) rest = { ...rest, ei };
-    return { ...a, exercises, rest };
-  });
+  update((a) => ({ ...a, exercises: moveItem(a.exercises, ei, dir) }));
 }
 
 export const rename = (name: string) => update((a) => ({ ...a, name }));
@@ -302,7 +231,7 @@ export function stopTimer() {
 export function finish(db: Db): string | null {
   if (!active) return null;
   stopTimer();
-  const a = closeRest(active as Active, Date.now());
+  const a = active as Active;
   const session: Session = {
     id: a.id,
     routineId: a.routineId,

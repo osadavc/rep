@@ -205,6 +205,31 @@ export function StatGrid({ children }: { children: ReactNode }) {
   );
 }
 
+/** Exercises done back to back, one set of each and then rest, held together by a rail. */
+export function Circuit({
+  note,
+  children,
+  className,
+}: {
+  note?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cx("border-l-2 border-black pl-4", className)}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="text-[13px] font-medium uppercase tracking-[0.04em]">
+          Circuit
+        </h3>
+        {note ? (
+          <span className="tnum text-[13px] text-secondary">{note}</span>
+        ) : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="py-6 text-[15px] text-secondary">{children}</p>;
 }
