@@ -9,7 +9,15 @@ import { ButtonLink, Circuit, cx, Page, TextButton } from "@/components/ui";
 import { useNow, useWakeLock } from "@/lib/client/device";
 import { useDb } from "@/lib/client/store";
 import * as w from "@/lib/client/workout";
-import { clock, fmtDist, pace, plural, seconds, speed } from "@/lib/format";
+import {
+  clock,
+  fmtDist,
+  fmtWeight,
+  pace,
+  plural,
+  seconds,
+  speed,
+} from "@/lib/format";
 import {
   blocks,
   type Db,
@@ -18,7 +26,7 @@ import {
   type SessionExercise,
   type SetEntry,
 } from "@/lib/model";
-import { previousSets } from "@/lib/stats";
+import { type Nudge, nudge, previousSets } from "@/lib/stats";
 
 export default function WorkoutPage() {
   const db = useDb();
@@ -276,6 +284,10 @@ function ExerciseCard({
   ]
     .filter(Boolean)
     .join(" × ");
+  const hint =
+    kind === "weight"
+      ? nudge(db, entry.exerciseId, entry.reps, sessionId, db.settings.unit)
+      : undefined;
 
   return (
     <section className={className}>
@@ -286,6 +298,9 @@ function ExerciseCard({
           </h2>
           {target ? (
             <p className="tnum mt-0.5 text-[13px] text-secondary">{target}</p>
+          ) : null}
+          {hint ? (
+            <NudgeLine hint={hint} sets={entry.sets} unit={db.settings.unit} />
           ) : null}
         </div>
         <button
@@ -394,6 +409,37 @@ function ExerciseCard({
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** What to aim for today, from last time's best set; ticks off once a set beats it. */
+function NudgeLine({
+  hint,
+  sets,
+  unit,
+}: {
+  hint: Nudge;
+  sets: SetEntry[];
+  unit: "kg" | "lb";
+}) {
+  const { next, last } = hint;
+  const goal = `${fmtWeight(next.weight, unit)} ${unit} × ${next.reps}`;
+  const hit = sets.some(
+    (s) =>
+      s.done &&
+      (s.weight ?? 0) >= next.weight - 0.001 &&
+      (s.reps ?? 0) >= next.reps,
+  );
+  return (
+    <p className="tnum mt-0.5 text-[13px]">
+      <span className="font-semibold">
+        {hit ? `✓ ${goal}` : `${hint.up ? "Go up to" : "Try"} ${goal}`}
+      </span>
+      <span className="text-secondary">
+        {" "}
+        · best last time {fmtWeight(last.weight, unit)} × {last.reps}
+      </span>
+    </p>
   );
 }
 

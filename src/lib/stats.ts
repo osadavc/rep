@@ -1,4 +1,15 @@
-import type { Db, Exercise, Kind, Muscle, Session, SetEntry } from "./model";
+import { fromUnit, toUnit } from "./format";
+import type {
+  Db,
+  Exercise,
+  Kind,
+  Muscle,
+  Session,
+  SetEntry,
+  Settings,
+} from "./model";
+
+type Unit = Settings["unit"];
 
 export const exerciseMap = (db: Db) =>
   new Map(db.exercises.map((e) => [e.id, e]));
@@ -91,6 +102,78 @@ export function previousSets(
     if (e?.sets.some((x) => x.done)) return doneSets(e.sets);
   }
   return [];
+}
+
+/** "8–12" → [8, 12], "10" → [10, 10], anything else → undefined. */
+export function repRange(text?: string): [number, number] | undefined {
+  const m = text?.trim().match(/^(\d+)(?:\s*(?:[–—-]|to)\s*(\d+))?$/);
+  if (!m) return undefined;
+  const lo = Number(m[1]);
+  const hi = Number(m[2] ?? m[1]);
+  return lo > 0 && hi >= lo ? [lo, hi] : undefined;
+}
+
+/**
+ * The smallest jump between weights you've used for an exercise, in your
+ * unit: about what the next dumbbell or plate up is.
+ */
+function weightStep(db: Db, exerciseId: string, unit: Unit) {
+  const seen = new Set<number>();
+  for (const s of db.sessions)
+    for (const e of s.exercises)
+      if (e.exerciseId === exerciseId)
+        for (const x of doneSets(e.sets))
+          if (x.weight)
+            seen.add(Math.round(toUnit(x.weight, unit) * 100) / 100);
+  const sorted = [...seen].sort((a, b) => a - b);
+  let step = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < sorted.length; i++)
+    step = Math.min(step, sorted[i] - sorted[i - 1]);
+  const [min, max, fallback] = unit === "kg" ? [0.5, 5, 2.5] : [1, 10, 5];
+  return Number.isFinite(step) ? Math.min(max, Math.max(min, step)) : fallback;
+}
+
+export type Nudge = {
+  /** Last time's best set: the heaviest weight (kg) that stayed in the rep range. */
+  last: { weight: number; reps: number };
+  /** What to try today. */
+  next: { weight: number; reps: number };
+  up: boolean;
+};
+
+/**
+ * Double progression on your best set: add reps at the same weight until it
+ * reaches the top of the rep range, then go up a step and start again from
+ * the bottom of the range. The best set is the heaviest one that stayed in
+ * the range, so a heavy attempt for a couple of reps doesn't reset the goal.
+ */
+export function nudge(
+  db: Db,
+  exerciseId: string,
+  range: string | undefined,
+  beforeSessionId: string | undefined,
+  unit: Unit,
+): Nudge | undefined {
+  const r = repRange(range);
+  if (!r) return undefined;
+  const [lo, hi] = r;
+  const sets = previousSets(db, exerciseId, beforeSessionId).filter(
+    (s) => (s.weight ?? 0) > 0 && (s.reps ?? 0) > 0,
+  );
+  if (!sets.length) return undefined;
+  const inRange = sets.filter((s) => (s.reps ?? 0) >= lo);
+  const pool = inRange.length ? inRange : sets;
+  const weight = Math.max(...pool.map((s) => s.weight ?? 0));
+  const reps = Math.max(
+    ...pool.filter((s) => s.weight === weight).map((s) => s.reps ?? 0),
+  );
+  const last = { weight, reps };
+  if (reps >= hi) {
+    const step = weightStep(db, exerciseId, unit);
+    const next = fromUnit(toUnit(weight, unit) + step, unit);
+    return { last, next: { weight: next, reps: lo }, up: true };
+  }
+  return { last, next: { weight, reps: reps + 1 }, up: false };
 }
 
 // ——— Records and PRs ———
